@@ -202,7 +202,7 @@ class PlatformSecureCredentialStore implements SecureCredentialStore {
     } catch (_) {
       // An unreadable keychain/keystore entry (for example after a device
       // restore) must not look like a damaged business database at startup.
-      // Dropping it only requires signing in remotely again.
+      // Discarding it only means the user has to sign in remotely again.
       try {
         await clear();
       } catch (_) {
