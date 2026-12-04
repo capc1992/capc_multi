@@ -49,7 +49,7 @@ class JsonHttpSyncTransport implements SyncTransport {
   final SyncConfiguration configuration;
   final HttpClient _client;
 
-  /// Upper bound for sending a request and reading its whole response, so a
+  /// Maximum time allowed to send a request and read its full response, so a
   /// stalled connection cannot block the sync coordinator indefinitely.
   final Duration responseTimeout;
 

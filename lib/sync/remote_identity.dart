@@ -192,7 +192,7 @@ class RemoteIdentityController {
   final SyncConfiguration configuration;
   final HttpClient _client;
 
-  /// Upper bound for sending a request and reading its whole response.
+  /// Maximum time allowed to send a request and read its full response.
   final Duration responseTimeout;
   RemoteSession? _session;
   bool _identityConflict = false;
