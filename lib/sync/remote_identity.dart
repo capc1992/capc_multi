@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -175,6 +176,7 @@ class RemoteIdentityController {
     SecureCredentialStore? credentials,
     SyncConfiguration? configuration,
     HttpClient? client,
+    this.responseTimeout = const Duration(seconds: 45),
   }) : credentials = credentials ?? PlatformSecureCredentialStore(),
        configuration = configuration ?? SyncConfiguration.fromEnvironment(),
        _client =
@@ -189,6 +191,9 @@ class RemoteIdentityController {
   final SecureCredentialStore credentials;
   final SyncConfiguration configuration;
   final HttpClient _client;
+
+  /// Upper bound for sending a request and reading its whole response.
+  final Duration responseTimeout;
   RemoteSession? _session;
   bool _identityConflict = false;
 
@@ -614,8 +619,22 @@ class RemoteIdentityController {
       request.headers.set('X-Business-Id', repository.businessId);
     }
     if (body != null) request.write(jsonEncode(body));
-    final response = await request.close();
-    final text = await utf8.decoder.bind(response).join();
+    final (HttpClientResponse, String) received;
+    try {
+      received = await request
+          .close()
+          .then(
+            (response) async =>
+                (response, await utf8.decoder.bind(response).join()),
+          )
+          .timeout(responseTimeout);
+    } on TimeoutException {
+      request.abort();
+      throw const RemoteIdentityException(
+        'El servidor remoto tardó demasiado en responder. Revisa tu conexión e intenta de nuevo.',
+      );
+    }
+    final (response, text) = received;
     Map<String, Object?> decoded = const {};
     if (text.isNotEmpty) {
       try {

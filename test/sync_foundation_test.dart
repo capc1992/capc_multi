@@ -568,7 +568,8 @@ void main() {
             unitPrice: 200,
           ),
         ],
-        validUntil: DateTime.utc(2026, 12, 1),
+        // Relative so the test does not expire with the calendar.
+        validUntil: DateTime.now().toUtc().add(const Duration(days: 30)),
         operationId: '12345678-1234-4234-8234-123456789012',
       );
       await source.updateQuoteStatus(quote.id, QuoteStatus.accepted);

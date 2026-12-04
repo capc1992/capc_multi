@@ -196,7 +196,20 @@ class PlatformSecureCredentialStore implements SecureCredentialStore {
 
   @override
   Future<RemoteSession?> read() async {
-    final value = await _storage.read(key: _key);
+    final String? value;
+    try {
+      value = await _storage.read(key: _key);
+    } catch (_) {
+      // An unreadable keychain/keystore entry (for example after a device
+      // restore) must not look like a damaged business database at startup.
+      // Dropping it only requires signing in remotely again.
+      try {
+        await clear();
+      } catch (_) {
+        // Nothing else can be done with an unusable secure store.
+      }
+      return null;
+    }
     if (value == null || value.isEmpty) return null;
     try {
       return RemoteSession.fromJson(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -37,13 +38,32 @@ abstract interface class SyncTransport {
 }
 
 class JsonHttpSyncTransport implements SyncTransport {
-  JsonHttpSyncTransport(this.configuration, {HttpClient? client})
-    : _client =
-          client ??
-          (HttpClient()..connectionTimeout = const Duration(seconds: 15));
+  JsonHttpSyncTransport(
+    this.configuration, {
+    HttpClient? client,
+    this.responseTimeout = const Duration(seconds: 45),
+  }) : _client =
+           client ??
+           (HttpClient()..connectionTimeout = const Duration(seconds: 15));
 
   final SyncConfiguration configuration;
   final HttpClient _client;
+
+  /// Upper bound for sending a request and reading its whole response, so a
+  /// stalled connection cannot block the sync coordinator indefinitely.
+  final Duration responseTimeout;
+
+  Future<Map<String, Object?>> _send(HttpClientRequest request) async {
+    try {
+      return await request.close().then(_decode).timeout(responseTimeout);
+    } on TimeoutException {
+      request.abort();
+      throw const SyncTransportException(
+        'El servidor tardó demasiado en responder.',
+        code: 'timeout',
+      );
+    }
+  }
 
   Uri _endpoint(String path, [Map<String, String>? query]) =>
       configuration.baseUri!.resolve(path).replace(queryParameters: query);
@@ -107,7 +127,7 @@ class JsonHttpSyncTransport implements SyncTransport {
     request.write(
       jsonEncode({'operations': operations.map((e) => e.toJson()).toList()}),
     );
-    final decoded = await _decode(await request.close());
+    final decoded = await _send(request);
     return (decoded['accepted'] as List)
         .map(
           (item) =>
@@ -140,7 +160,7 @@ class JsonHttpSyncTransport implements SyncTransport {
       }),
       businessId: businessId,
     );
-    final decoded = await _decode(await request.close());
+    final decoded = await _send(request);
     return SyncPullPage(
       operations: (decoded['operations'] as List)
           .map(

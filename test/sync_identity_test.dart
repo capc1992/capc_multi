@@ -11,6 +11,7 @@ import 'package:capc_multiservicio/sync/sync_transport.dart';
 import 'package:capc_multiservicio/ui/remote_identity_page.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -79,6 +80,31 @@ class _DeletionController extends RemoteIdentityController {
 
 // Bypass the widget binding's HTTP stub for the loopback transport regression.
 class _RealHttpOverrides extends HttpOverrides {}
+
+/// Simulates a keychain/keystore entry that can no longer be decrypted.
+class _BrokenSecureStorage extends FlutterSecureStorage {
+  const _BrokenSecureStorage();
+
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) => Future.error(PlatformException(code: 'decrypt_failed'));
+}
+
+/// A server that accepts requests but never answers them.
+Future<HttpServer> _stalledServer() async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  server.listen((request) async {
+    await utf8.decoder.bind(request).join();
+  });
+  return server;
+}
 
 class _FakeSyncEngine extends SyncEngine {
   _FakeSyncEngine({required this.testRepository, required super.configuration})
@@ -771,4 +797,76 @@ void main() {
     expect(find.text('Sin configuración remota'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  test(
+    'credencial segura ilegible se descarta en vez de bloquear el arranque',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = PlatformSecureCredentialStore(
+        storage: const _BrokenSecureStorage(),
+      );
+      expect(await store.read(), isNull);
+      final controller = RemoteIdentityController(
+        repository: repository,
+        credentials: store,
+        configuration: SyncConfiguration(
+          baseUri: Uri.parse('https://api.example.test'),
+        ),
+      );
+      await controller.initialize();
+      expect(controller.connected, isFalse);
+    },
+  );
+
+  test('sincronización no queda colgada si el servidor no responde', () async {
+    final server = await _stalledServer();
+    final client = _RealHttpOverrides().createHttpClient(null);
+    addTearDown(() async {
+      client.close(force: true);
+      await server.close(force: true);
+    });
+    final transport = JsonHttpSyncTransport(
+      SyncConfiguration(baseUri: Uri.parse('http://localhost:${server.port}')),
+      client: client,
+      responseTimeout: const Duration(milliseconds: 300),
+    );
+    await expectLater(
+      transport.pull(businessId: 'b', deviceId: 'd', afterCursor: 0),
+      throwsA(
+        isA<SyncTransportException>()
+            .having((e) => e.code, 'code', 'timeout')
+            .having((e) => e.retryable, 'retryable', isTrue),
+      ),
+    );
+  });
+
+  test(
+    'identidad remota no queda colgada si el servidor no responde',
+    () async {
+      final server = await _stalledServer();
+      final client = _RealHttpOverrides().createHttpClient(null);
+      addTearDown(() async {
+        client.close(force: true);
+        await server.close(force: true);
+      });
+      final credentials = MemoryCredentialStore();
+      await credentials.write(
+        _DeletionController(repository: repository).session!,
+      );
+      final controller = RemoteIdentityController(
+        repository: repository,
+        credentials: credentials,
+        client: client,
+        responseTimeout: const Duration(milliseconds: 300),
+        configuration: SyncConfiguration(
+          baseUri: Uri.parse('http://localhost:${server.port}'),
+        ),
+      );
+      await controller.initialize();
+      await expectLater(
+        controller.createLinkCode(),
+        throwsA(isA<RemoteIdentityException>()),
+      );
+    },
+  );
 }

@@ -1,7 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Release builds need this for remote sync, login and device linking. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="CAPC MULTISERVICIO"
         android:name="${applicationName}"
+        android:allowBackup="false"
         android:icon="@mipmap/launcher_icon">
         <activity
             android:name=".MainActivity"

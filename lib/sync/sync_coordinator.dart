@@ -67,7 +67,11 @@ class SyncCoordinator extends ChangeNotifier with WidgetsBindingObserver {
       await refreshStatus();
       return result;
     } catch (_) {
-      await refreshStatus();
+      try {
+        await refreshStatus();
+      } catch (_) {
+        // The original sync error below is the one worth reporting.
+      }
       if (!silent) rethrow;
       return null;
     } finally {
@@ -78,7 +82,12 @@ class SyncCoordinator extends ChangeNotifier with WidgetsBindingObserver {
 
   void _retrySilently() {
     if (!_running && identity.connected) {
-      unawaited(syncNow(silent: true));
+      // Background retries must never surface as unhandled async errors.
+      unawaited(
+        syncNow(
+          silent: true,
+        ).then<SyncRunResult?>((result) => result, onError: (Object _) => null),
+      );
     }
   }
 

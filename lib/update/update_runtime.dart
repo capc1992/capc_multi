@@ -26,6 +26,18 @@ class UpdateRuntime {
       );
       channel = UpdateChannel.parse(rawChannel);
       service = switch (appPlatform.kind) {
+        CapcPlatformKind.windows when !_automaticWindowsUpdates =>
+          UnavailableUpdateService(
+            versionProvider: provider,
+            currentPlatform: UpdatePlatform.windows,
+            reason: manualUpdateMessage,
+          ),
+        CapcPlatformKind.android when _manualDistribution =>
+          UnavailableUpdateService(
+            versionProvider: provider,
+            currentPlatform: UpdatePlatform.android,
+            reason: manualUpdateMessage,
+          ),
         CapcPlatformKind.windows => _windows(provider),
         CapcPlatformKind.android => AndroidUpdateService(
           versionProvider: provider,
@@ -56,6 +68,24 @@ class UpdateRuntime {
       channel: channel,
     );
   }
+
+  /// Builds distributed outside Google Play and the signed update server
+  /// (for example by a download link) pass
+  /// `--dart-define=CAPC_UPDATE_DISTRIBUTION=manual`.
+  static const _distribution = String.fromEnvironment(
+    'CAPC_UPDATE_DISTRIBUTION',
+  );
+  static bool get _manualDistribution =>
+      _distribution.trim().toLowerCase() == 'manual';
+
+  /// The Windows updater can only install installers signed by a known
+  /// publisher; without one every install would be rejected.
+  static bool get _automaticWindowsUpdates =>
+      !_manualDistribution &&
+      WindowsUpdateConfiguration.fromEnvironment().expectedPublisher.isNotEmpty;
+
+  static const manualUpdateMessage =
+      'Para actualizar, descarga la nueva versión desde el enlace oficial de CAPC MULTISERVICIO e instálala encima de la actual. Tus datos locales se conservan.';
 
   static WindowsUpdateService _windows(PackageVersionProvider provider) {
     final configuration = WindowsUpdateConfiguration.fromEnvironment();
