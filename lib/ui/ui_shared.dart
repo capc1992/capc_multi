@@ -28,6 +28,91 @@ DateTime dateInput(String text) {
   }
 }
 
+/// Agrupa miles con punto mientras se escribe (1500000 → 1.500.000).
+/// El valor sigue siendo un entero: léelo con [parseAmount].
+class ThousandsInputFormatter extends TextInputFormatter {
+  const ThousandsInputFormatter();
+
+  static String format(String digits) {
+    final clean = digits.replaceAll(RegExp(r'[^0-9]'), '');
+    if (clean.isEmpty) return '';
+    final value = int.tryParse(clean);
+    if (value == null) return clean;
+    return NumberFormat.decimalPattern('es_CO').format(value);
+  }
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final selectionEnd = newValue.selection.end < 0
+        ? newValue.text.length
+        : newValue.selection.end;
+    final digitsBeforeCursor = newValue.text
+        .substring(0, selectionEnd.clamp(0, newValue.text.length))
+        .replaceAll(RegExp(r'[^0-9]'), '')
+        .length;
+    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length > 15) return oldValue;
+    final formatted = format(digits);
+    var cursor = formatted.length;
+    var seen = 0;
+    for (var i = 0; i < formatted.length; i++) {
+      if (seen == digitsBeforeCursor) {
+        cursor = i;
+        break;
+      }
+      if (RegExp(r'[0-9]').hasMatch(formatted[i])) seen++;
+    }
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: cursor),
+    );
+  }
+}
+
+const amountInputFormatters = [ThousandsInputFormatter()];
+
+/// Lee un importe o cantidad entera escrita con o sin separador de miles.
+int? parseAmount(String? text) {
+  if (text == null) return null;
+  final digits = text.trim().replaceAll('.', '');
+  if (digits.isEmpty) return null;
+  return int.tryParse(digits);
+}
+
+/// Convierte una excepción en un mensaje comprensible para el usuario.
+String friendlyError(Object error) {
+  var text = error.toString().trim();
+  for (final prefix in const [
+    'CapcException: ',
+    'Exception: ',
+    'FormatException: ',
+    'StateError: ',
+    'Bad state: ',
+  ]) {
+    if (text.startsWith(prefix)) {
+      text = text.substring(prefix.length).trim();
+    }
+  }
+  final lower = text.toLowerCase();
+  if (lower.contains('database is locked') || lower.contains('sqlite_busy')) {
+    return 'Los datos están ocupados por otra operación. Espera un momento y vuelve a intentarlo.';
+  }
+  if (lower.contains('sqliteexception') ||
+      lower.contains('databaseexception')) {
+    return 'No se pudo completar la operación en la base de datos local. Vuelve a intentarlo; si continúa, guarda un respaldo y contacta a soporte.';
+  }
+  if (lower.contains('socketexception') ||
+      lower.contains('failed host lookup') ||
+      lower.contains('connection refused') ||
+      lower.contains('timeoutexception')) {
+    return 'No hay conexión con el servidor. Tus datos siguen guardados en este dispositivo.';
+  }
+  return text.isEmpty ? 'Ocurrió un error inesperado.' : text;
+}
+
 String dateText(DateTime? value) => DateFormat(
   'dd/MM/yyyy',
 ).format(value?.toUtc().subtract(const Duration(hours: 5)) ?? bogotaNow());
@@ -62,7 +147,10 @@ Future<bool> entryDialog(
   String? notice,
 }) async {
   final controllers = {
-    for (final f in fields) f.key: TextEditingController(text: f.value),
+    for (final f in fields)
+      f.key: TextEditingController(
+        text: f.number ? ThousandsInputFormatter.format(f.value) : f.value,
+      ),
   };
   final form = GlobalKey<FormState>();
   var busy = false;
@@ -133,7 +221,7 @@ Future<bool> entryDialog(
                                     ? TextInputType.number
                                     : TextInputType.text,
                                 inputFormatters: f.number
-                                    ? [FilteringTextInputFormatter.digitsOnly]
+                                    ? amountInputFormatters
                                     : null,
                                 validator: (v) =>
                                     f.required &&
@@ -142,7 +230,7 @@ Future<bool> entryDialog(
                                     : f.number &&
                                           v != null &&
                                           v.isNotEmpty &&
-                                          int.tryParse(v) == null
+                                          parseAmount(v) == null
                                     ? 'Escribe un entero válido.'
                                     : null,
                               ),
@@ -180,15 +268,20 @@ Future<bool> entryDialog(
                       });
                       try {
                         await onSave({
-                          for (final e in controllers.entries)
-                            e.key: e.value.text.trim(),
+                          for (final f in fields)
+                            f.key: f.number
+                                ? controllers[f.key]!.text.trim().replaceAll(
+                                    '.',
+                                    '',
+                                  )
+                                : controllers[f.key]!.text.trim(),
                         });
                         if (ctx.mounted) Navigator.pop(ctx, true);
                       } catch (e) {
                         if (ctx.mounted) {
                           update(() {
                             busy = false;
-                            error = e.toString();
+                            error = friendlyError(e);
                           });
                         }
                       }

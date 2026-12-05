@@ -114,7 +114,7 @@ class _ManagementState extends State<ManagementPage> {
       if (mounted) {
         setState(() {
           loading = false;
-          error = e.toString();
+          error = friendlyError(e);
         });
       }
     }
@@ -131,7 +131,7 @@ class _ManagementState extends State<ManagementPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(e.toString()),
+            content: Text(friendlyError(e)),
             duration: const Duration(seconds: 7),
           ),
         );
@@ -1582,7 +1582,7 @@ class _ManagementReportsState extends State<ManagementReports> {
       if (context.mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(e.toString())));
+        ).showSnackBar(SnackBar(content: Text(friendlyError(e))));
       }
     } finally {
       if (mounted) setState(() => _busy = false);

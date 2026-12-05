@@ -84,7 +84,7 @@ class _RemoteIdentityPageState extends State<RemoteIdentityPage> {
       }
     } catch (error) {
       if (mounted) {
-        setState(() => _error = error.toString());
+        setState(() => _error = friendlyError(error));
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(content: Text(_error!)));
@@ -120,7 +120,7 @@ class _RemoteIdentityPageState extends State<RemoteIdentityPage> {
           _users = await widget.controller.listAccessUsers();
         }
       } catch (error) {
-        if (mounted) setState(() => _error = error.toString());
+        if (mounted) setState(() => _error = friendlyError(error));
       }
     }
     await widget.syncCoordinator?.refreshStatus();

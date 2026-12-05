@@ -202,6 +202,7 @@ class _CapcHomeState extends State<_CapcHome> {
   final Map<String, int> _cart = {};
   final Map<String, int> _prices = {};
   final _saleSearch = TextEditingController();
+  final _saleSearchFocus = FocusNode();
   final _inventorySearch = TextEditingController();
   final _customerSearch = TextEditingController();
   final _historySearch = TextEditingController();
@@ -248,6 +249,7 @@ class _CapcHomeState extends State<_CapcHome> {
   @override
   void dispose() {
     widget.syncCoordinator?.removeListener(_syncChanged);
+    _saleSearchFocus.dispose();
     for (final c in [
       _saleSearch,
       _inventorySearch,
@@ -308,7 +310,7 @@ class _CapcHomeState extends State<_CapcHome> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _loadError = error.toString();
+        _loadError = friendlyError(error);
       });
     }
   }
@@ -336,7 +338,7 @@ class _CapcHomeState extends State<_CapcHome> {
     try {
       await action();
     } catch (error) {
-      _notify(error.toString(), error: true);
+      _notify(friendlyError(error), error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -354,30 +356,33 @@ class _CapcHomeState extends State<_CapcHome> {
     }
   }
 
-  Widget _syncTag() {
+  Widget _syncTag({bool compact = false}) {
     final coordinator = widget.syncCoordinator;
     if (coordinator == null || !coordinator.enabled) {
-      return const _Tag(
+      return _Tag(
         'Guardado en este dispositivo',
         icon: Icons.offline_pin_outlined,
+        compact: compact,
       );
     }
     if (!widget.remoteIdentity.connected) {
-      return const _Tag(
+      return _Tag(
         'Conecta para sincronizar',
         warning: true,
         icon: Icons.cloud_off_outlined,
+        compact: compact,
       );
     }
     if (coordinator.running) {
-      return const _Tag('Sincronizando…', icon: Icons.sync);
+      return _Tag('Sincronizando…', icon: Icons.sync, compact: compact);
     }
     final snapshot = coordinator.snapshot;
     if (snapshot == null) {
-      return const _Tag(
+      return _Tag(
         'Preparando sincronización',
         warning: true,
         icon: Icons.cloud_queue_outlined,
+        compact: compact,
       );
     }
     if (snapshot.status == SyncStatus.error) {
@@ -387,6 +392,7 @@ class _CapcHomeState extends State<_CapcHome> {
             : '${snapshot.pending} pendientes',
         warning: true,
         icon: Icons.cloud_off_outlined,
+        compact: compact,
       );
     }
     if (snapshot.pending > 0) {
@@ -394,9 +400,30 @@ class _CapcHomeState extends State<_CapcHome> {
         '${snapshot.pending} pendientes',
         warning: true,
         icon: Icons.cloud_upload_outlined,
+        compact: compact,
       );
     }
-    return const _Tag('Sincronizado', icon: Icons.cloud_done_outlined);
+    return _Tag(
+      'Sincronizado',
+      icon: Icons.cloud_done_outlined,
+      compact: compact,
+    );
+  }
+
+  Future<void> _logout() async {
+    if (_cart.isNotEmpty &&
+        !await confirmAction(
+          context,
+          '¿Cerrar sesión?',
+          'Hay una venta en curso con ${_cart.length} ${_cart.length == 1 ? 'concepto' : 'conceptos'} sin registrar. Si cierras sesión se descartará.',
+          action: 'Cerrar sesión y descartar',
+          destructive: true,
+        )) {
+      return;
+    }
+    if (!mounted) return;
+    widget.repository.logout();
+    widget.onLogout();
   }
 
   Product? _product(String id) {
@@ -445,17 +472,20 @@ class _CapcHomeState extends State<_CapcHome> {
     });
   }
 
-  void _addToCart(Product product) {
-    if (_busy) return;
+  bool _addToCart(Product product) {
+    if (_busy) return false;
     final quantity = (_cart[product.id] ?? 0) + 1;
     if (!product.isService && quantity > product.stock) {
       _notify(
-        'Solo hay ${product.stock} ${product.unit} disponibles de ${product.name}.',
+        product.stock == 0
+            ? '${product.name} está agotado.'
+            : 'Solo hay ${product.stock} ${product.unit} disponibles de ${product.name}.',
         error: true,
       );
-      return;
+      return false;
     }
     _changeSale(() => _cart[product.id] = quantity);
+    return true;
   }
 
   @override
@@ -519,7 +549,7 @@ class _CapcHomeState extends State<_CapcHome> {
                                 ],
                               ),
                             ),
-                            if (constraints.maxWidth > 780) _syncTag(),
+                            _syncTag(compact: constraints.maxWidth <= 780),
                             const SizedBox(width: 8),
                             if ((widget.syncCoordinator?.enabled ?? false) &&
                                 _can('sync:read') &&
@@ -587,12 +617,7 @@ class _CapcHomeState extends State<_CapcHome> {
                               ),
                             IconButton(
                               tooltip: 'Cerrar sesión',
-                              onPressed: _busy
-                                  ? null
-                                  : () {
-                                      widget.repository.logout();
-                                      widget.onLogout();
-                                    },
+                              onPressed: _busy ? null : _logout,
                               icon: const Icon(Icons.logout),
                             ),
                           ],
@@ -1007,15 +1032,21 @@ class _CapcHomeState extends State<_CapcHome> {
                 _search(
                   _saleSearch,
                   'Buscar por código o nombre',
+                  focusNode: _saleSearchFocus,
                   onSubmitted: (_) {
+                    Product? chosen;
                     if (matches.length == 1) {
-                      _addToCart(matches.first);
+                      chosen = matches.first;
                     } else if (matches.isNotEmpty) {
                       final exact = matches
                           .where((p) => p.code.toLowerCase() == query)
                           .toList();
-                      if (exact.length == 1) _addToCart(exact.first);
+                      if (exact.length == 1) chosen = exact.first;
                     }
+                    if (chosen != null && _addToCart(chosen)) {
+                      setState(_saleSearch.clear);
+                    }
+                    _saleSearchFocus.requestFocus();
                   },
                 ),
                 const SizedBox(height: 12),
@@ -1076,7 +1107,11 @@ class _CapcHomeState extends State<_CapcHome> {
                                           ),
                                         ),
                                         Text(
-                                          '${p.code} · ${p.isService ? 'Servicio' : '${p.stock} ${p.unit} disponibles'}',
+                                          '${p.code} · ${p.isService
+                                              ? 'Servicio'
+                                              : p.stock == 0
+                                              ? 'Agotado'
+                                              : '${p.stock} ${p.unit} disponibles'}',
                                           style: const TextStyle(
                                             fontSize: 12,
                                             color: _muted,
@@ -1326,10 +1361,11 @@ class _CapcHomeState extends State<_CapcHome> {
                     enabled: !_busy,
                     decoration: const InputDecoration(
                       labelText: 'Abono inicial (COP)',
-                      helperText: 'Escribe pesos enteros, sin puntos ni comas.',
+                      helperText:
+                          'Pesos enteros. Los puntos de miles se agregan solos.',
                     ),
                     keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    inputFormatters: amountInputFormatters,
                     onChanged: (_) => _changeSale(() {}),
                   ),
                 ],
@@ -1356,13 +1392,11 @@ class _CapcHomeState extends State<_CapcHome> {
                           'Vacío = importe aplicado. El cambio se calcula solo en efectivo.',
                     ),
                     keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    inputFormatters: amountInputFormatters,
                     onChanged: (_) => _changeSale(() {}),
                   ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Aplicado: ${_money(_paymentMode == 'Completo' ? _cartTotal : int.tryParse(_paidController.text) ?? 0)} · Cambio: ${_money((_paymentMethod == 'Efectivo' ? (int.tryParse(_receivedController.text) ?? (_paymentMode == 'Completo' ? _cartTotal : int.tryParse(_paidController.text) ?? 0)) - (_paymentMode == 'Completo' ? _cartTotal : int.tryParse(_paidController.text) ?? 0) : 0).clamp(0, 9007199254740991))}',
-                  ),
+                  const SizedBox(height: 12),
+                  _paymentPreview(),
                 ],
                 const SizedBox(height: 16),
                 Text('Vendedor: ${widget.repository.currentUser?.name ?? ''}'),
@@ -1379,11 +1413,15 @@ class _CapcHomeState extends State<_CapcHome> {
                     onPressed: _busy
                         ? null
                         : () async {
+                            final today = _day(_bogota(DateTime.now()));
                             final d = await showDatePicker(
                               context: context,
-                              firstDate: DateTime(2020),
+                              firstDate: today,
                               lastDate: DateTime(2100),
-                              initialDate: _dueAt ?? DateTime.now(),
+                              initialDate:
+                                  _dueAt != null && !_dueAt!.isBefore(today)
+                                  ? _dueAt!
+                                  : today.add(const Duration(days: 30)),
                             );
                             if (d != null) _changeSale(() => _dueAt = d);
                           },
@@ -1438,7 +1476,9 @@ class _CapcHomeState extends State<_CapcHome> {
   ];
 
   Future<void> _setQuantity(Product product, int current) async {
-    final quantity = TextEditingController(text: '$current');
+    final quantity = TextEditingController(
+      text: ThousandsInputFormatter.format('$current'),
+    );
     final form = GlobalKey<FormState>();
     String? error;
     final selected = await _formDialog<int>(
@@ -1485,7 +1525,7 @@ class _CapcHomeState extends State<_CapcHome> {
             FilledButton(
               onPressed: () {
                 if (!form.currentState!.validate()) return;
-                final value = int.parse(quantity.text);
+                final value = parseAmount(quantity.text)!;
                 if (!product.isService && value > product.stock) {
                   update(
                     () => error = 'La cantidad supera el stock disponible.',
@@ -1513,7 +1553,7 @@ class _CapcHomeState extends State<_CapcHome> {
         ? total
         : _paymentMode == 'Crédito'
         ? 0
-        : int.tryParse(_paidController.text);
+        : parseAmount(_paidController.text);
     if (paid == null ||
         paid < 0 ||
         paid > total ||
@@ -1536,7 +1576,7 @@ class _CapcHomeState extends State<_CapcHome> {
         ? 0
         : _receivedController.text.isEmpty
         ? paid
-        : int.tryParse(_receivedController.text);
+        : parseAmount(_receivedController.text);
     if (received == null ||
         received < paid ||
         (_paymentMethod != 'Efectivo' && received != paid)) {
@@ -1587,6 +1627,68 @@ class _CapcHomeState extends State<_CapcHome> {
       _notify('Venta ${saved!.number} guardada en este dispositivo.');
     });
     if (saved != null && mounted) await _showSale(saved!);
+  }
+
+  /// Importe aplicado según el estado de pago elegido en Nueva venta.
+  int get _appliedAmount => _paymentMode == 'Completo'
+      ? _cartTotal
+      : _paymentMode == 'Crédito'
+      ? 0
+      : parseAmount(_paidController.text) ?? 0;
+
+  Widget _paymentPreview() {
+    final applied = _appliedAmount;
+    final typed = parseAmount(_receivedController.text);
+    final received = typed ?? applied;
+    final cash = _paymentMethod == 'Efectivo';
+    final short = typed != null && typed < applied;
+    final mismatch = !cash && typed != null && typed != applied;
+    final change = cash && !short ? received - applied : 0;
+    final scheme = Theme.of(context).colorScheme;
+    final warning = short || mismatch;
+    return Container(
+      key: const Key('sale-payment-preview'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: warning ? scheme.errorContainer : const Color(0xFFEAF4EF),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Aplicado: ${_money(applied)} · Recibido: ${_money(received)}',
+            style: const TextStyle(color: _muted),
+          ),
+          const SizedBox(height: 6),
+          Semantics(
+            liveRegion: true,
+            child: warning
+                ? Text(
+                    short
+                        ? 'Faltan ${_money(applied - typed)}'
+                        : 'Con ${_paymentMethod.toLowerCase()} el valor recibido debe ser exactamente ${_money(applied)}',
+                    key: const Key('sale-payment-warning'),
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onErrorContainer,
+                    ),
+                  )
+                : Text(
+                    cash ? 'Cambio: ${_money(change)}' : 'Sin cambio',
+                    key: const Key('sale-change'),
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: _navy,
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
   }
 
   List<Product> get _filteredInventoryProducts {
@@ -2750,7 +2852,7 @@ class _CapcHomeState extends State<_CapcHome> {
         recipe = await widget.repository.listServiceRecipe(product!.id);
       }
     } catch (e) {
-      _notify(e.toString(), error: true);
+      _notify(friendlyError(e), error: true);
       return;
     }
     if (!mounted) return;
@@ -2758,10 +2860,18 @@ class _CapcHomeState extends State<_CapcHome> {
       'code': TextEditingController(text: product?.code ?? ''),
       'name': TextEditingController(text: product?.name ?? ''),
       'unit': TextEditingController(text: product?.unit ?? 'unidad'),
-      'purchase': TextEditingController(text: '${product?.purchasePrice ?? 0}'),
-      'sale': TextEditingController(text: '${product?.salePrice ?? 0}'),
-      'stock': TextEditingController(text: '${product?.stock ?? 0}'),
-      'minimum': TextEditingController(text: '${product?.minimumStock ?? 0}'),
+      'purchase': TextEditingController(
+        text: ThousandsInputFormatter.format('${product?.purchasePrice ?? 0}'),
+      ),
+      'sale': TextEditingController(
+        text: ThousandsInputFormatter.format('${product?.salePrice ?? 0}'),
+      ),
+      'stock': TextEditingController(
+        text: ThousandsInputFormatter.format('${product?.stock ?? 0}'),
+      ),
+      'minimum': TextEditingController(
+        text: ThousandsInputFormatter.format('${product?.minimumStock ?? 0}'),
+      ),
       'category': TextEditingController(text: product?.category ?? ''),
       'markup': TextEditingController(),
     };
@@ -2857,7 +2967,7 @@ class _CapcHomeState extends State<_CapcHome> {
                             ? null
                             : () {
                                 final cost =
-                                    int.tryParse(fields['purchase']!.text) ?? 0;
+                                    parseAmount(fields['purchase']!.text) ?? 0;
                                 final percent = int.tryParse(
                                   fields['markup']!.text,
                                 );
@@ -2894,9 +3004,12 @@ class _CapcHomeState extends State<_CapcHome> {
                                                     divisor ~/ BigInt.two) ~/
                                                 divisor)
                                             .toInt();
-                                  fields['sale']!.text = '$suggested';
+                                  fields['sale']!.text =
+                                      ThousandsInputFormatter.format(
+                                        '$suggested',
+                                      );
                                 } catch (e) {
-                                  update(() => error = e.toString());
+                                  update(() => error = friendlyError(e));
                                 }
                               },
                         icon: const Icon(Icons.calculate_outlined),
@@ -2970,16 +3083,16 @@ class _CapcHomeState extends State<_CapcHome> {
                               name: fields['name']!.text.trim(),
                               unit: fields['unit']!.text.trim(),
                               isService: service,
-                              purchasePrice: int.parse(
+                              purchasePrice: parseAmount(
                                 fields['purchase']!.text,
-                              ),
-                              salePrice: int.parse(fields['sale']!.text),
+                              )!,
+                              salePrice: parseAmount(fields['sale']!.text)!,
                               stock: service
                                   ? 0
-                                  : int.parse(fields['stock']!.text),
+                                  : parseAmount(fields['stock']!.text)!,
                               minimumStock: service
                                   ? 0
-                                  : int.parse(fields['minimum']!.text),
+                                  : parseAmount(fields['minimum']!.text)!,
                               category: fields['category']!.text.trim(),
                             ),
                           );
@@ -2990,7 +3103,7 @@ class _CapcHomeState extends State<_CapcHome> {
                           if (dialogContext.mounted) {
                             update(() {
                               busy = false;
-                              error = e.toString();
+                              error = friendlyError(e);
                             });
                           }
                         }
@@ -3085,9 +3198,7 @@ class _CapcHomeState extends State<_CapcHome> {
                                 'Vacío: se aplicará la regla de costo del inventario.',
                           ),
                           keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                          ],
+                          inputFormatters: amountInputFormatters,
                         ),
                       ],
                       const SizedBox(height: 12),
@@ -3124,11 +3235,11 @@ class _CapcHomeState extends State<_CapcHome> {
                         try {
                           await widget.repository.adjustStock(
                             product.id,
-                            int.parse(quantity.text) *
+                            parseAmount(quantity.text)! *
                                 (direction == 'Entrada' ? 1 : -1),
                             reason.text.trim(),
                             totalCost: direction == 'Entrada'
-                                ? int.tryParse(totalCost.text)
+                                ? parseAmount(totalCost.text)
                                 : null,
                             operationId: operationId,
                           );
@@ -3139,7 +3250,7 @@ class _CapcHomeState extends State<_CapcHome> {
                           if (dialogContext.mounted) {
                             update(() {
                               busy = false;
-                              error = e.toString();
+                              error = friendlyError(e);
                             });
                           }
                         }
@@ -3232,7 +3343,7 @@ class _CapcHomeState extends State<_CapcHome> {
                           if (dialogContext.mounted) {
                             update(() {
                               busy = false;
-                              error = e.toString();
+                              error = friendlyError(e);
                             });
                           }
                         }
@@ -3255,7 +3366,9 @@ class _CapcHomeState extends State<_CapcHome> {
   }
 
   Future<void> _addPayment(Sale sale) async {
-    final amount = TextEditingController(text: '${sale.balance}');
+    final amount = TextEditingController(
+      text: ThousandsInputFormatter.format('${sale.balance}'),
+    );
     final received = TextEditingController();
     final operationId = const Uuid().v4();
     final form = GlobalKey<FormState>();
@@ -3316,9 +3429,7 @@ class _CapcHomeState extends State<_CapcHome> {
                               'Vacío = valor del abono. El excedente en efectivo se devuelve como cambio.',
                         ),
                         keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                        ],
+                        inputFormatters: amountInputFormatters,
                       ),
                       if (error != null) ...[
                         const SizedBox(height: 16),
@@ -3342,7 +3453,7 @@ class _CapcHomeState extends State<_CapcHome> {
                     : () async {
                         if (busy) return;
                         if (!form.currentState!.validate()) return;
-                        if (int.parse(amount.text) > sale.balance) {
+                        if (parseAmount(amount.text)! > sale.balance) {
                           update(
                             () => error =
                                 'El abono no puede superar el saldo pendiente.',
@@ -3356,10 +3467,10 @@ class _CapcHomeState extends State<_CapcHome> {
                         try {
                           await widget.repository.addPayment(
                             sale.id,
-                            int.parse(amount.text),
+                            parseAmount(amount.text)!,
                             method,
                             operationId: operationId,
-                            received: int.tryParse(received.text),
+                            received: parseAmount(received.text),
                           );
                           if (dialogContext.mounted) {
                             Navigator.pop(dialogContext, true);
@@ -3368,7 +3479,7 @@ class _CapcHomeState extends State<_CapcHome> {
                           if (dialogContext.mounted) {
                             update(() {
                               busy = false;
-                              error = e.toString();
+                              error = friendlyError(e);
                             });
                           }
                         }
@@ -3410,7 +3521,7 @@ class _CapcHomeState extends State<_CapcHome> {
             try {
               await action();
             } catch (e) {
-              if (dialogContext.mounted) update(() => error = e.toString());
+              if (dialogContext.mounted) update(() => error = friendlyError(e));
             } finally {
               if (dialogContext.mounted) update(() => busy = false);
             }
@@ -3823,8 +3934,10 @@ class _CapcHomeState extends State<_CapcHome> {
     String label, {
     ValueChanged<String>? onChanged,
     ValueChanged<String>? onSubmitted,
+    FocusNode? focusNode,
   }) => TextField(
     controller: controller,
+    focusNode: focusNode,
     enabled: !_busy,
     decoration: InputDecoration(
       labelText: label,
@@ -3878,7 +3991,7 @@ class _CapcHomeState extends State<_CapcHome> {
   );
 
   String? _optionalMoney(String? value) =>
-      value != null && value.isNotEmpty && int.tryParse(value) == null
+      value != null && value.isNotEmpty && parseAmount(value) == null
       ? 'Escribe un valor entero válido.'
       : null;
 
@@ -3893,11 +4006,11 @@ class _CapcHomeState extends State<_CapcHome> {
     enabled: enabled,
     decoration: InputDecoration(labelText: label),
     keyboardType: number ? TextInputType.number : TextInputType.text,
-    inputFormatters: number ? [FilteringTextInputFormatter.digitsOnly] : null,
+    inputFormatters: number ? amountInputFormatters : null,
     validator: (value) {
       if (value == null || value.trim().isEmpty) return 'Completa este campo.';
       if (number) {
-        final parsed = int.tryParse(value);
+        final parsed = parseAmount(value);
         if (parsed == null || parsed < (positive ? 1 : 0)) {
           return positive
               ? 'Escribe un entero mayor que cero.'
@@ -3956,12 +4069,36 @@ class _Metric extends StatelessWidget {
 }
 
 class _Tag extends StatelessWidget {
-  const _Tag(this.text, {this.warning = false, this.icon});
+  const _Tag(
+    this.text, {
+    this.warning = false,
+    this.icon,
+    this.compact = false,
+  });
   final String text;
-  final bool warning;
+  final bool warning, compact;
   final IconData? icon;
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => compact && icon != null
+      ? Tooltip(
+          message: text,
+          child: Semantics(
+            label: text,
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Icon(
+                icon,
+                size: 22,
+                color: warning
+                    ? const Color(0xFF825100)
+                    : const Color(0xFF176244),
+              ),
+            ),
+          ),
+        )
+      : _full();
+
+  Widget _full() => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
     decoration: BoxDecoration(
       color: warning ? const Color(0xFFFFF2DA) : const Color(0xFFE6F3EC),

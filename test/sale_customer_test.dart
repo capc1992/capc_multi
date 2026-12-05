@@ -56,11 +56,11 @@ void main() {
       await selectOption(tester, 'Estado del pago', 'Abono parcial');
       await tester.enterText(
         find.widgetWithText(TextField, 'Abono inicial (COP)'),
-        '10000',
+        '10.000',
       );
       await tester.enterText(
         find.widgetWithText(TextField, 'Dinero recibido (COP)'),
-        '15000',
+        '15.000',
       );
       await tapVisible(tester, find.text('Definir vencimiento'));
       final confirmDate = MaterialLocalizations.of(
@@ -114,7 +114,7 @@ void main() {
             )
             .controller!
             .text,
-        '10000',
+        '10.000',
       );
       expect(
         tester
@@ -123,7 +123,7 @@ void main() {
             )
             .controller!
             .text,
-        '15000',
+        '15.000',
       );
       expect(find.text(dueDateLabel!), findsOneWidget);
       expect(

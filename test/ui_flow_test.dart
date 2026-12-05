@@ -495,7 +495,7 @@ void main() {
       await tester.ensureVisible(markup);
       await tester.enterText(markup, '50');
       final price = find.widgetWithText(TextFormField, 'Precio de venta (COP)');
-      expect(tester.widget<TextFormField>(price).controller!.text, '4000');
+      expect(tester.widget<TextFormField>(price).controller!.text, '4.000');
       final apply = find.text('Aplicar precio sugerido (puedes editarlo)');
       await tester.ensureVisible(apply);
       await tester.tap(apply);
