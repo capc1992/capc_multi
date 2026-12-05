@@ -119,7 +119,8 @@ class CapcRepository {
         onConfigure: (db) async {
           // Migrations rebuild FK parents atomically; enforcement resumes before use.
           await db.execute('PRAGMA foreign_keys = OFF');
-          await db.execute('PRAGMA busy_timeout = 5000');
+          // busy_timeout returns a row; execute() fails on iOS (sqflite_darwin).
+          await db.rawQuery('PRAGMA busy_timeout = 5000');
           await db.rawQuery('PRAGMA journal_mode = WAL');
           await db.execute('PRAGMA synchronous = FULL');
         },
