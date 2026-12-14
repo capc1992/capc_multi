@@ -1,4 +1,4 @@
-#ifndef MyAppVersion
+﻿#ifndef MyAppVersion
   #error MyAppVersion must be provided by build-windows-installer.ps1
 #endif
 #ifndef MyAppBuildVersion
@@ -64,3 +64,45 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Abrir {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// Los datos del negocio (usuarios, ventas, inventario) viven fuera de {app}:
+// %APPDATA%\CAPC MULTISERVICIO\CAPC MULTISERVICIO\CAPC (o CAPC_DATA_DIR\CAPC).
+// Por seguridad, desinstalar los conserva salvo que la persona lo pida.
+function CapcDataDir(): String;
+var
+  Override: String;
+begin
+  Override := Trim(GetEnv('CAPC_DATA_DIR'));
+  if Override <> '' then
+    Result := AddBackslash(Override) + 'CAPC'
+  else
+    Result := AddBackslash(ExpandConstant('{userappdata}')) +
+      'CAPC MULTISERVICIO\CAPC MULTISERVICIO\CAPC';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir, ParentDir: String;
+begin
+  if CurUninstallStep <> usPostUninstall then Exit;
+  if UninstallSilent then Exit; // un desinstalado silencioso nunca borra datos
+  DataDir := CapcDataDir();
+  if not DirExists(DataDir) then Exit;
+  if MsgBox(
+      '¿Deseas borrar también los datos de CAPC (usuarios, ventas, inventario y respaldos) de este equipo?' + #13#10 + #13#10 +
+      'Carpeta: ' + DataDir + #13#10 + #13#10 +
+      'Si eliges Sí, al reinstalar deberás crear un usuario propietario desde cero. Esta acción no se puede deshacer.',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+  begin
+    if not DelTree(DataDir, True, True, True) then
+      MsgBox('No se pudo borrar todo. Cierra CAPC y borra manualmente: ' + DataDir, mbError, MB_OK)
+    else
+    begin
+      // Limpia la carpeta contenedora si quedó vacía (solo en la ruta por defecto).
+      ParentDir := ExtractFileDir(DataDir);
+      RemoveDir(ParentDir);
+      RemoveDir(ExtractFileDir(ParentDir));
+    end;
+  end;
+end;
